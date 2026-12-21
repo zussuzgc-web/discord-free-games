@@ -89,6 +89,8 @@ python -m unittest discover -s tests -t .     # тесты (без сети и �
 | `.github/workflows/free-games.yml` | расписание, установка зависимостей, запуск, коммит `state.json` |
 | `requirements.txt` | `navig-games==0.11.2`, `requests`, `tzdata` |
 | `tests/test_free_games.py` | тесты: разбор дат Steam, длительности, embed, состояние, вебхук |
+| `NOTES.md` | база знаний проекта (в т.ч. переиспользуемые заметки про navig-games, Steam/Epic API, вебхук, Actions) |
+| `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md` | правило для ИИ-агентов: читать и дополнять `NOTES.md` |
 
 ## Ограничения и заметки
 

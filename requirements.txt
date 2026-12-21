@@ -1,0 +1,3 @@
+navig-games==0.11.2
+requests>=2.31.0
+tzdata>=2024.1

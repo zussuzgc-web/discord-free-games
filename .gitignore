@@ -1,0 +1,12 @@
+# секреты и локальные файлы
+.env
+.venv/
+venv/
+
+# python
+__pycache__/
+*.pyc
+*.pyo
+
+# временные файлы состояния
+state.json.tmp

@@ -46,10 +46,11 @@
 ## Расписание и запуск
 
 - **Текущая схема (с 2026-12-23, после удаления локального диспетчера):**
-  1. **Основной способ — внешний cron** (cron-job.org) каждые 30 минут вызывает GitHub API
-     `workflow_dispatch` (см. рецепт ниже). Не зависит от ПК; настраивает пользователь
-     (нужен его аккаунт в cron-job.org и GitHub-токен). Пока не настроен — автоматики нет,
-     остаются ручной запуск и ненадёжный резервный `schedule`.
+  1. **Основной способ — внешний cron (cron-job.org), настроен и работает с 2026-12-23:**
+     задание «123» (id 9147010, <https://console.cron-job.org/jobs/9147010>), каждые
+     30 минут, Europe/Moscow, `POST` + 4 заголовка + тело `{"ref":"main"}`, токен
+     `discord-free-games-cron`. Проверено кнопкой «Тестовый запуск» → `204 No Content`.
+     Не зависит от ПК; рецепт и грабли — ниже.
   2. **Резерв: облачный `schedule`** — в workflow `cron: "23 */2 * * *"` (UTC), каждые
      2 часа в :23. Оставлен как есть; полагаться на него нельзя (см. ниже).
 - ~~Бюджет минут приватного репо — 2000/мес: внешний cron раз в 30 мин (48 запусков/сутки,
@@ -78,13 +79,22 @@
 
 - Сервис: <https://cron-job.org/en/>, регистрация — <https://console.cron-job.org/signup>
   (бесплатно; умеет кастомные метод/заголовки/тело, тестовый запуск, уведомления о сбоях).
-- Токен: fine-grained PAT <https://github.com/settings/personal-access-tokens/new> →
-  Repository access: `Public repositories` достаточно (репо публичный) или Only select
-  repositories: `zussuzgc-web/discord-free-games`; Repository permissions → **Actions:
-  Read and write** — обязательно (Metadata: Read-only подтягивается само). По документации
-  GitHub для `Create a workflow dispatch event` нужен ровно один permission — «Actions»
-  repository permissions (write); Contents не нужен. Токен показывается один раз, срок
-  действия ограничен — по истечении обновить в cron-job.org.
+- Токен (с 2026-12-23): fine-grained PAT **`discord-free-games-cron`** (создан под
+  `zussuzgc-web`; Repository access: Only select repositories → `zussuzgc-web/discord-free-games`;
+  Permissions: Actions — Read and write, Metadata — Read-only; No expiration). Создаётся на
+  <https://github.com/settings/personal-access-tokens/new>. Значение токена хранится только
+  в заголовке `Authorization` задания cron-job.org (в репозиторий/заметки не пишется).
+  Прежний токен `discordopencode` (светился в чате, права не применились) удалён 2026-12-23.
+  По документации GitHub для `Create a workflow dispatch event` нужен ровно один permission —
+  «Actions» repository permissions (write); Contents не нужен.
+- ⚠️ Правка прав уже созданного fine-grained PAT (Edit → Actions: Read and write) в проверке
+  2026-12-23 **не подействовала**: API продолжал отвечать 403 спустя несколько минут (и
+  rerun, и dispatch). Помогло только создание **нового** токена. Если правишь существующий
+  и всё ещё 403 — создавай новый (или Regenerate).
+- Задание cron-job.org (с 2026-12-23): «123», id 9147010; расписание «Каждые 30 минут»,
+  Europe/Moscow, включено. Заполнено через **Import from cURL** одной командой (URL, POST,
+  4 заголовка, тело) — до этого задание было без заголовков/тела и не работало.
+  «Тестовый запуск» → `204 No Content` (~1.2 с).
 - Диагностика ответов GitHub API: **403** `Resource not accessible by personal access
   token` → у токена нет Actions: Read and write; **404 Not Found** на существующий репо →
   токен его не видит (для приватного репо: доступ «Public repositories» или репо не выбран
@@ -112,6 +122,10 @@
 - ⚠️ Вебхук был отправлен в чат при настройке — при желании пересоздать его в Discord
   и обновить секрет (код менять не нужно).
 - В репозиторий и в заметки URL вебхука не записывать.
+- Токен внешнего cron (fine-grained PAT `discord-free-games-cron`) хранится только в
+  заголовке задания cron-job.org; в репозиторий и заметки не записывается.
+- Управление токенами: <https://github.com/settings/personal-access-tokens> (на 2026-12-23
+  там `discord-free-games-cron` и `opencode`; `discordopencode` удалён).
 
 ## navig-games: что это и как использовать в других проектах
 
@@ -321,6 +335,26 @@ gh secret set DISCORD_WEBHOOK_URL -R zussuzgc-web/discord-free-games
   GitHub Secrets, в истории только плейсхолдеры), зато существующий токен с доступом
   «Public repositories» видит репо, а минуты Actions стали без лимита. Откат:
   `gh repo edit zussuzgc-web/discord-free-games --visibility private --accept-visibility-change-consequences`.
+- 2026-12-23 — «сделай сам через браузер»: работал через **browse** (реальный Chromium
+  пользователя, расширение; сначала `paired-offline` → через несколько секунд `connected`,
+  `tools.browse.status()`), вкладка пользователя была `lent` — при закрытии возвращается
+  пользователю (`released`), а не закрывается. In-app browser (`tools.browser`) — отдельный
+  профиль, в GitHub не залогинен (бесполезен для правок без входа). Правку токена в UI
+  сделали в browse, а не в in-app.
+- 2026-12-23 — при редактировании fine-grained PAT в UI: чтобы появилась вкладка
+  «Repositories» в Permissions, надо сначала выбрать **Only select repositories** и выбрать
+  репозиторий (при «Public repositories» показывается только вкладка Account). В пикере
+  «Add permissions» список перерисовывается: клик по ref может попасть в соседний пункт
+  (так случайно добавился Administration) — надёжнее вбить имя права в Search и кликать
+  единственный пункт. Новый токен создаётся в два шага: «Generate token» → подтверждение
+  в диалоге «New personal access token» → затем значение в `#new-access-token` (одноразовый
+  показ, читается из `input#new-access-token.value`).
+- 2026-12-23 — задание cron-job.org у пользователя уже было («123», каждые 30 минут), но
+  без заголовков/тела (обычный GET) — поэтому «cron-job.org не работает». Починили:
+  «Расширенное» → «Import from cURL» с полной curl-командой → Import подставил URL, метод
+  POST, 4 заголовка и тело `{"ref":"main"}`; «Сохранить»; «Тестовый запуск» → 204.
+  У cron-job.org «Тестовый запуск» подтверждается диалогом (кнопка может выглядеть
+  disabled в snap, пока не готов Turnstile — подождать и кликнуть по ref).
 
 ## Журнал дополнений
 
@@ -344,4 +378,11 @@ gh secret set DISCORD_WEBHOOK_URL -R zussuzgc-web/discord-free-games
   не видел приватный репо (404), а после публикации репо — не имел Actions: write (403).
   Репозиторий сделан публичным, в README/NOTES добавлена диагностика 403/404 и требование
   Actions: Read and write; пользователю рекомендовано поправить токен и пересоздать его
+  (OpenCode / DeepSeek V4.1 Flash).
+- 2026-12-23 — доведено до работы через браузер пользователя (browse): правка старого
+  токена не помогла (403 оставался), создан новый fine-grained PAT `discord-free-games-cron`
+  (1 репо, Actions RW, без срока) → dispatch 204; старый `discordopencode` удалён.
+  В cron-job.org (аккаунт пользователя был залогинен) задание «123» (id 9147010) дополнено
+  через Import from cURL: POST, 4 заголовка, тело `{"ref":"main"}`; «Тестовый запуск» →
+  204 No Content, workflow-run успешен. Вкладки агента закрыты/возвращены
   (OpenCode / DeepSeek V4.1 Flash).

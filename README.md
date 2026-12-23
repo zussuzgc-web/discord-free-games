@@ -51,16 +51,25 @@ cron, вручную или по резервному расписанию GitHu
 
 ### Внешний cron (cron-job.org) — самый простой способ
 
+> **На 2026-12-23 задание уже настроено и работает:** cron-job.org, задание «123»
+> (id 9147010), каждые 30 минут, Europe/Moscow; токен `discord-free-games-cron`
+> (fine-grained, без срока, доступ только к `discord-free-games`, Actions: Read and write).
+> Тестовый запуск — `204 No Content`. Инструкция ниже нужна, если пересоздаёшь задание
+> или меняешь токен.
+
 Нужны токен GitHub и задание в cron-job.org.
 
 1. **Токен GitHub** (fine-grained PAT):
    <https://github.com/settings/personal-access-tokens/new>
-   - Repository access: можно оставить **Public repositories** (репозиторий публичный) или
-     выбрать Only select repositories → `zussuzgc-web/discord-free-games`;
+   - Repository access: **Only select repositories** → `zussuzgc-web/discord-free-games`
+     (либо **Public repositories** — репозиторий публичный);
    - Permissions → Repository permissions → **Actions: Read and write** — обязательно
      (Metadata: Read-only подтянется само);
-   - Generate token → скопировать `github_pat_…` (показывается один раз; срок действия
-     лучше выбрать подольше, по истечении просто обновить в задании).
+   - Generate token → скопировать `github_pat_…` (показывается один раз).
+   - ⚠️ Проверено 2026-12-23: правка прав уже существующего fine-grained PAT
+     (Edit → Actions: Read and write) может не сработать — API продолжает отвечать `403`.
+     Если после правки всё ещё 403 — **создай новый токен** (или Regenerate) с нужными
+     правами и замени его в cron-job.org.
    - Если GitHub отвечает **403** `Resource not accessible by personal access token` —
      у токена нет права Actions: Read and write; если **404** — токен не видит репозиторий.
 
@@ -75,8 +84,20 @@ cron, вручную или по резервному расписанию GitHu
      - `Accept: application/vnd.github+json`
      - `X-GitHub-Api-Version: 2022-11-28`
    - Request body: `{"ref":"main"}`, тип содержимого — `application/json`;
-   - **Test run**: успех — это HTTP **204 No Content** (пустой ответ), а не ошибка.
-     В истории задания появится ответ, а в репозитории — новый запуск workflow.
+   - Быстрее всего: кнопка **Import from cURL** → вставить одну команду, и cron-job.org сам
+     заполнит URL, метод, заголовки и тело:
+
+     ```bash
+     curl -X POST "https://api.github.com/repos/zussuzgc-web/discord-free-games/actions/workflows/free-games.yml/dispatches" \
+       -H "Authorization: Bearer github_pat_…" \
+       -H "Accept: application/vnd.github+json" \
+       -H "X-GitHub-Api-Version: 2022-11-28" \
+       -H "Content-Type: application/json" \
+       -d '{"ref":"main"}'
+     ```
+
+   - **Тестовый запуск**: успех — это HTTP **204 No Content** (пустой ответ), а не ошибка.
+     В репозитории появится новый запуск workflow.
 
 Документация GitHub по этому запросу:
 <https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event>.

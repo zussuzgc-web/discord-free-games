@@ -32,6 +32,9 @@
 | `.github/workflows/free-games.yml` | расписание, установка зависимостей, запуск, коммит `state.json` |
 | `requirements.txt` | `navig-games==0.11.2`, `requests`, `tzdata` |
 | `tests/test_free_games.py` | 23 юнит-теста без сети и Discord (`unittest`) |
+| `scripts/dispatch.ps1` | локальный триггер `workflow_dispatch` через `gh` (вызывается Планировщиком задач) |
+| `scripts/register-task.ps1` | создаёт/обновляет задачу `FreeGamesDiscord-Dispatch` (каждые 30 минут) |
+| `.local/dispatch.log` | лог локального триггера (в `.gitignore`, не коммитится) |
 | `README.md` | описание для человека, ссылки, инструкции |
 | `AGENTS.md` / `CLAUDE.md` / `.github/copilot-instructions.md` | правила для ИИ-агентов |
 | `NOTES.md` | этот файл — общая база знаний |
@@ -42,16 +45,62 @@
 
 ## Расписание и запуск
 
-- Cron в workflow (с 2026-12-22): `"17 * * * *"` (UTC) = **каждый час в :17** (по Москве тоже :17).
-  Проверка чаще, а сообщения всё равно только о новых играх (дедуп в `state.json`).
-- ~~Cron `"0 3,9,15,21 * * *"` (UTC) = 00:00, 06:00, 12:00, 18:00 МСК — устарело~~:
-  в начале часа GitHub задерживает и теряет плановые запуски (см. «Грабли»).
-- GitHub cron всегда в UTC; задержки плановых запусков неизбежны, но при ежечасном
-  опросе пропущенный слот догоняется следующим запуском (выборка идёт по «бесплатно сейчас»).
+- **Текущая схема (с 2026-12-23) — два слоя:**
+  1. **Основной: локальный диспетчер** — задача Планировщика задач Windows
+     `FreeGamesDiscord-Dispatch` каждые **30 минут** запускает `scripts/dispatch.ps1`,
+     который делает `gh workflow run free-games.yml` (событие `workflow_dispatch`).
+     Работает, пока пользователь вошёл в Windows; после сна догоняет (`StartWhenAvailable`).
+     Подробности — в разделе «Локальный диспетчер» ниже.
+  2. **Резерв: облачный `schedule`** — в workflow `cron: "23 */2 * * *"` (UTC), т.е.
+     каждые 2 часа в :23, на случай когда ПК выключен. Проверка чаще — не нужна:
+     `state.json` помнит отправленное, дублей нет, а минуты Actions ограничены.
+- ~~Cron `"17 * * * *"` (UTC) — каждый час в :17~~ — устарело (2026-12-22/23): пришло
+  3 запуска из 24 за сутки (в 23:04, 03:19, 11:28 UTC), опоздания на часы; не помогло.
+- ~~Cron `"0 3,9,15,21 * * *"` (UTC) = 00:00, 06:00, 12:00, 18:00 МСК~~ — устарело (2026-12-22):
+  пришло 2 запуска из 4, вечерний слот после выхода игры не пришёл.
+- GitHub cron всегда в UTC. Полностью полагаться на `schedule` в этом репозитории нельзя
+  (см. «Грабли»); пропущенный запуск догоняется следующим, выборка идёт по «бесплатно сейчас».
 - Ручной запуск: вкладка Actions → «Run workflow», либо
   `gh workflow run free-games.yml -R zussuzgc-web/discord-free-games`.
 - Логи запуска: `gh run view <run_id> -R zussuzgc-web/discord-free-games --log`.
 - Страница запусков: <https://github.com/zussuzgc-web/discord-free-games/actions/workflows/free-games.yml>
+
+## Локальный диспетчер (Планировщик задач Windows)
+
+- Задача: `FreeGamesDiscord-Dispatch` (создана 2026-12-23 на этом ПК).
+  Действие: `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "D:\проекты\discord\scripts\dispatch.ps1"`.
+  Триггер: `Once` + `RepetitionInterval PT30M` без `Duration` (повтор бессрочно);
+  `New-ScheduledTaskTrigger` ставит `StopAtDurationEnd=true`, но без Duration это не мешает.
+  Principal: текущий пользователь, `LogonType InteractiveToken`, `RunLevel Limited` →
+  работает, пока пользователь вошёл в Windows (в т.ч. при заблокированном экране).
+  Settings: `StartWhenAvailable` (догнать после сна/выключения), `AllowStartIfOnBatteries`,
+  `DontStopIfGoingOnBatteries`, `MultipleInstances IgnoreNew`, лимит 5 минут.
+- `scripts/dispatch.ps1` (ASCII-only, см. «Грабли»): ищет `gh` в PATH, иначе
+  `C:\Program Files\GitHub CLI\gh.exe`; `gh workflow run free-games.yml -R repo`;
+  пишет строку `ГГГГ-ММ-ДД ЧЧ:ММ:СС OK <url>` или `ERROR ...` в `.local\dispatch.log`
+  (папка `.local/` в `.gitignore`), обрезает лог до 200 строк при >400.
+- `scripts/register-task.ps1` — идемпотентно создаёт/обновляет задачу (`-Force`).
+  Запушен в репозиторий, чтобы поднять диспетчер на другом ПК (нужен `gh auth login`).
+- Команды:
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts\register-task.ps1
+  Start-ScheduledTask -TaskName FreeGamesDiscord-Dispatch
+  Get-ScheduledTask -TaskName FreeGamesDiscord-Dispatch | Get-ScheduledTaskInfo
+  Get-Content .local\dispatch.log -Tail 10
+  Unregister-ScheduledTask -TaskName FreeGamesDiscord-Dispatch
+  ```
+
+- Проверено 2026-12-23 19:57:21 МСК: задача сработала, `dispatch.log` получил `OK`,
+  запуск `workflow_dispatch` создан и завершился `success`; `NextRunTime` = +30 минут.
+- Каждый запуск = отдельный workflow-run (~30–40 с, но billing округляет до 1 минуты).
+  Бюджет: приватный репо = 2000 мин/мес; 48 локальных + 12 облачных запусков в сутки
+  = максимум ~1860 мин/мес даже если GitHub начнёт запускать всё вовремя. Не увеличивать
+  частоту без пересчёта (или делать репо публичным — у публичных минуты без лимита).
+- Ограничение: ПК выключен / пользователь вышел из Windows → задача не работает;
+  тогда надежда только на облачный резерв. Гарантированное 24/7 без ПК — только внешний
+  cron (cron-job.org и т.п.) с вызовом `workflow_dispatch` по токену либо serverless
+  с собственным cron (Cloudflare Workers и др.); аккаунты не заводили.
 
 ## Секреты и доступы
 
@@ -230,6 +279,27 @@ gh secret set DISCORD_WEBHOOK_URL -R zussuzgc-web/discord-free-games
   плановых запусков подтвердили, что скрипт отрабатывал успешно и писал «новых: 0».
 - 2026-12-22 — проверка источников вживую: Epic отдаёт `Dungeon Clawler` (старт
   2026-12-22T16:00Z, конец 2026-12-23T16:00Z, 1 день), Steam — 0 free-to-keep.
+- 2026-12-23 — снова «не отправляется»: причина та же связка — (а) новая игра Epic
+  `Fortune Seller` появилась в 16:00 UTC (19:00 МСК, 1 день, до 2026-12-24T16:00Z);
+  (б) GitHub `schedule` при `17 * * * *` за сутки дал только 3 запуска (23:04, 03:19,
+  11:28 UTC) — после 11:28 UTC запусков не было, поэтому новая игра не ушла.
+  Логи всех запусков — `новых: 0` (до 16:00 UTC новинок не было); код и вебхук исправны.
+  Вывод: **на GitHub `schedule` в этом репозитории полагаться нельзя** — смена частоты
+  и минуты (`:00` → `:17` → каждый час) throughput не подняла (всё те же ~3 запуска/сутки,
+  опоздания 4–13 ч). GitHub status при этом «operational».
+- 2026-12-23 — решение: основной контур — локальный Планировщик задач Windows
+  (`scripts/dispatch.ps1` + `register-task.ps1`, каждые 30 минут дергает
+  `workflow_dispatch` через уже авторизованный `gh`), облачный `schedule` — резерв
+  каждые 2 часа (`23 */2 * * *`). Бюджет минут: максимум 60 запусков/сутки ≈ 1860 мин/мес
+  при лимите 2000. `gh run` вручную 2026-12-23 16:55Z отправил `Fortune Seller`.
+- 2026-12-23 — грабля кодировки: `.ps1`-скрипты держать **ASCII-only** — Windows
+  PowerShell 5.1 читает UTF-8 без BOM как ANSI, кириллица в комментариях/строках ломается.
+  Кириллический путь `D:\проекты\discord\...` в аргументах задачи Планировщика работает
+  (XML задачи в Unicode), в консольном выводе `Register-ScheduledTask` может выглядеть
+  кракозябрами — не ошибка.
+- 2026-12-23 — `New-ScheduledTaskTrigger -Once ... -RepetitionInterval PT30M` без
+  `-RepetitionDuration` даёт бессрочное повторение (в XML нет `<Duration>`); проверять
+  надо `NextRunTime`, а не флаг `StopAtDurationEnd`.
 
 ## Журнал дополнений
 
@@ -239,3 +309,9 @@ gh secret set DISCORD_WEBHOOK_URL -R zussuzgc-web/discord-free-games
   игр не было + GitHub терял/задерживал cron в `:00`; расписание переведено на
   ежечасный опрос в `:17`, вручную отправлена новая игра Epic «Dungeon Clawler»
   (OpenCode / DeepSeek V4.1 Flash).
+- 2026-12-23 — та же жалоба снова: `Fortune Seller` (Epic, 19:00 МСК) не ушла, т.к.
+  GitHub `schedule` дал 3 запуска за сутки. Добавлен локальный диспетчер
+  (Планировщик задач Windows, каждые 30 минут → `workflow_dispatch`), облачный cron
+  переведён в резерв `23 */2 * * *`; вручную отправлен `Fortune Seller`; скрипты
+  `scripts/dispatch.ps1`, `scripts/register-task.ps1`; задача зарегистрирована и
+  проверена (OpenCode / DeepSeek V4.1 Flash).

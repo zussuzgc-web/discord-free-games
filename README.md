@@ -7,7 +7,7 @@ cron, вручную или по резервному расписанию GitHu
 новинки в канал Discord через **вебхук** — красивой embed-карточкой с обложкой,
 старой ценой и сроком раздачи.
 
-- Репозиторий: <https://github.com/zussuzgc-web/discord-free-games> (приватный)
+- Репозиторий: <https://github.com/zussuzgc-web/discord-free-games> (публичный)
 - Запуски: <https://github.com/zussuzgc-web/discord-free-games/actions/workflows/free-games.yml>
 - Секреты (вебхук): <https://github.com/zussuzgc-web/discord-free-games/settings/secrets/actions>
 
@@ -53,13 +53,16 @@ cron, вручную или по резервному расписанию GitHu
 
 Нужны токен GitHub и задание в cron-job.org.
 
-1. **Токен GitHub** (fine-grained PAT, доступ только к этому репозиторию):
+1. **Токен GitHub** (fine-grained PAT):
    <https://github.com/settings/personal-access-tokens/new>
-   - Repository access → Only select repositories → `zussuzgc-web/discord-free-games`;
-   - Permissions → Repository permissions → **Actions: Read and write**
+   - Repository access: можно оставить **Public repositories** (репозиторий публичный) или
+     выбрать Only select repositories → `zussuzgc-web/discord-free-games`;
+   - Permissions → Repository permissions → **Actions: Read and write** — обязательно
      (Metadata: Read-only подтянется само);
    - Generate token → скопировать `github_pat_…` (показывается один раз; срок действия
      лучше выбрать подольше, по истечении просто обновить в задании).
+   - Если GitHub отвечает **403** `Resource not accessible by personal access token` —
+     у токена нет права Actions: Read and write; если **404** — токен не видит репозиторий.
 
 2. **Задание в cron-job.org:** регистрация — <https://console.cron-job.org/signup>
    (бесплатно), затем **Create cronjob**:
@@ -78,11 +81,10 @@ cron, вручную или по резервному расписанию GitHu
 Документация GitHub по этому запросу:
 <https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event>.
 
-`state.json` помнит всё отправленное, в канал уходят только новые раздачи, поэтому частые
-проверки не создают дублей. Лимит бесплатных минут приватного репозитория — 2000 в месяц:
-внешний cron каждые 30 минут (48 запусков в сутки, ~1 минута каждый) + резервный `schedule`
-(до 12 запусков в сутки) дают максимум ~1860 минут в месяц — укладываемся. GitHub cron
-работает в UTC.
+Репозиторий публичный, поэтому минуты стандартных раннеров GitHub Actions бесплатны и не
+ограничены (лимит 2000 минут в месяц действует только для приватных). `state.json` помнит
+всё отправленное, в канал уходят только новые раздачи, поэтому частые проверки не создают
+дублей. GitHub cron работает в UTC.
 
 ## Настройка
 
@@ -133,5 +135,6 @@ python -m unittest discover -s tests -t .     # тесты (без сети и �
   коммитит `state.json` (`last_run`) при каждом запуске, так что активность есть всегда.
 - `workflow_dispatch` и `schedule` идут с `concurrency: free-games`, два запуска
   одновременно не выполняются.
-- Внешний cron (cron-job.org) хранит GitHub-токен у себя; токен ограничен одним
-  репозиторием и правом Actions: Read and write. В репозиторий он не попадает.
+- Внешний cron (cron-job.org) хранит GitHub-токен у себя; токену нужно только право
+  Actions: Read and write (Metadata: Read-only подтягивается само). В репозиторий он не
+  попадает; токен, попавший в переписку или логи, лучше пересоздать.

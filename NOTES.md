@@ -18,8 +18,11 @@
 - **Без своего сервера:** опрос по расписанию выполняет **GitHub Actions**, отправка —
   через **Discord Webhook** (ни бота, ни токена бота не нужно).
 - **Локальная папка:** `D:\проекты\discord`
-- **Репозиторий (приватный):** <https://github.com/zussuzgc-web/discord-free-games>
+- **Репозиторий (публичный с 2026-12-23):** <https://github.com/zussuzgc-web/discord-free-games>
   (аккаунт GitHub `zussuzgc-web`; на этом ПК `gh` CLI уже авторизован, git настроен).
+  Создан был приватным; сделан публичным, чтобы заработал уже созданный пользователем
+  fine-grained PAT с доступом «Public repositories» и чтобы не было лимита минут Actions.
+  Секретов в коде/истории нет (вебхук — в GitHub Secrets; проверено поиском по `git log -p`).
 - **Часовой пояс пользователя/машины:** Moscow, UTC+3 (`Russian Standard Time`).
 - **Язык сообщений в канале и документации:** русский.
 
@@ -49,10 +52,11 @@
      остаются ручной запуск и ненадёжный резервный `schedule`.
   2. **Резерв: облачный `schedule`** — в workflow `cron: "23 */2 * * *"` (UTC), каждые
      2 часа в :23. Оставлен как есть; полагаться на него нельзя (см. ниже).
-- Бюджет минут приватного репо — 2000/мес: внешний cron раз в 30 мин (48 запусков/сутки,
+- ~~Бюджет минут приватного репо — 2000/мес: внешний cron раз в 30 мин (48 запусков/сутки,
   по ~1 минуте: billing округляет каждый запуск вверх) + резерв `schedule` (до 12/сутки)
-  = максимум ~1860 мин/мес. Не увеличивать частоту без пересчёта (или делать репо
-  публичным — у публичных репозиториев минуты стандартных раннеров без лимита).
+  = максимум ~1860 мин/мес~~ — устарело: с 2026-12-23 репозиторий публичный, минуты
+  стандартных раннеров GitHub Actions бесплатны и не ограничены. Если снова сделать
+  приватным — вернуться к лимиту 2000 мин/мес и этой арифметике.
 - ~~Локальный диспетчер (Планировщик задач Windows)~~ — устарело/удалено 2026-12-23 по
   просьбе пользователя: задача `FreeGamesDiscord-Dispatch` снята
   (`Unregister-ScheduledTask -TaskName FreeGamesDiscord-Dispatch`), файлы
@@ -75,9 +79,16 @@
 - Сервис: <https://cron-job.org/en/>, регистрация — <https://console.cron-job.org/signup>
   (бесплатно; умеет кастомные метод/заголовки/тело, тестовый запуск, уведомления о сбоях).
 - Токен: fine-grained PAT <https://github.com/settings/personal-access-tokens/new> →
-  Only select repositories: `zussuzgc-web/discord-free-games`; Repository permissions →
-  **Actions: Read and write** (Metadata: Read-only подтягивается само). Токен показывается
-  один раз, срок действия ограничен — по истечении обновить в cron-job.org.
+  Repository access: `Public repositories` достаточно (репо публичный) или Only select
+  repositories: `zussuzgc-web/discord-free-games`; Repository permissions → **Actions:
+  Read and write** — обязательно (Metadata: Read-only подтягивается само). По документации
+  GitHub для `Create a workflow dispatch event` нужен ровно один permission — «Actions»
+  repository permissions (write); Contents не нужен. Токен показывается один раз, срок
+  действия ограничен — по истечении обновить в cron-job.org.
+- Диагностика ответов GitHub API: **403** `Resource not accessible by personal access
+  token` → у токена нет Actions: Read and write; **404 Not Found** на существующий репо →
+  токен его не видит (для приватного репо: доступ «Public repositories» или репо не выбран
+  в Only select repositories); **204 No Content** → успех.
 - Запрос: `POST https://api.github.com/repos/zussuzgc-web/discord-free-games/actions/workflows/free-games.yml/dispatches`
   - headers: `Authorization: Bearer github_pat_…`, `Accept: application/vnd.github+json`,
     `X-GitHub-Api-Version: 2022-11-28`, `Content-Type: application/json`;
@@ -217,8 +228,9 @@
 - Ускорение: `actions/setup-python@v5` с `cache: pip`, `cache-dependency-path: requirements.txt`.
 - `gh` и `git` на Windows PowerShell часто пишут прогресс в stderr — это не ошибка,
   смотри на код возврата/`--json` вывод.
-- Приватные репозитории GitHub: 2000 бесплатных минут Actions в месяц; один прогон
-  этого workflow ~40–60 с (с кэшем pip).
+- Публичные репозитории GitHub (текущий случай): стандартные раннеры Actions бесплатны
+  без лимита минут. Приватные: 2000 бесплатных минут в месяц. Один прогон этого workflow
+  ~30–40 с (с кэшем pip), но billing округляет каждый запуск вверх до 1 минуты.
 
 ## Команды
 
@@ -295,6 +307,20 @@ gh secret set DISCORD_WEBHOOK_URL -R zussuzgc-web/discord-free-games
   и ненадёжный резервный `schedule`.
 - 2026-12-23 — GitHub API `workflow_dispatch` отвечает **204 No Content** при успехе
   (это сбивает с толку в тестах cron-job.org — пустой ответ = успех, не ошибка).
+- 2026-12-23 — «cron-job.org не работает» + пользователь прислал свой fine-grained PAT.
+  Диагностика через API: токен валиден и принадлежит `zussuzgc-web` (`GET /user` → 200),
+  но `GET /repos/.../discord-free-games` → **404**, пока репо было приватным, а
+  `GET /user/repos` показывал только 5 публичных репо → токен создан с доступом
+  «Public repositories» (дефолт), приватный репо в него не входил. После перевода репо
+  в публичный (`gh repo edit ... --visibility public --accept-visibility-change-consequences`):
+  repo/workflow → 200, а `POST .../dispatches` → **403** `Resource not accessible by
+  personal access token` → у токена нет Actions: Read and write. Итог: токену нужны
+  оба условия — видеть репо и иметь Actions: write. Токен светился в чате — после
+  настройки его стоит пересоздать (edit permissions: https://github.com/settings/personal-access-tokens).
+- 2026-12-23 — репозиторий переведён в **публичный**: кода/секретов в нём нет (вебхук в
+  GitHub Secrets, в истории только плейсхолдеры), зато существующий токен с доступом
+  «Public repositories» видит репо, а минуты Actions стали без лимита. Откат:
+  `gh repo edit zussuzgc-web/discord-free-games --visibility private --accept-visibility-change-consequences`.
 
 ## Журнал дополнений
 
@@ -313,4 +339,9 @@ gh secret set DISCORD_WEBHOOK_URL -R zussuzgc-web/discord-free-games
 - 2026-12-23 — по просьбе пользователя локальный диспетчер удалён (задача снята, скрипты
   и `.local/` удалены), в README/NOTES добавлена пошаговая инструкция «Внешний cron
   (cron-job.org) → workflow_dispatch» как самый простой облачный способ автоматизации
+  (OpenCode / DeepSeek V4.1 Flash).
+- 2026-12-23 — разобрана причина «cron-job.org не работает»: присланный fine-grained PAT
+  не видел приватный репо (404), а после публикации репо — не имел Actions: write (403).
+  Репозиторий сделан публичным, в README/NOTES добавлена диагностика 403/404 и требование
+  Actions: Read and write; пользователю рекомендовано поправить токен и пересоздать его
   (OpenCode / DeepSeek V4.1 Flash).

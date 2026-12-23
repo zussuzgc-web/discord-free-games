@@ -1,7 +1,7 @@
 # Бесплатные игры Steam и Epic → Discord
 
-Бот без сервера: GitHub Actions запускает [`free_games.py`](free_games.py) (каждые
-30 минут по триггеру с ПК + резервные облачные запуски), тот через пакет
+Бот без сервера: GitHub Actions запускает [`free_games.py`](free_games.py) (по внешнему
+cron, вручную или по резервному расписанию GitHub), тот через пакет
 [`navig-games`](https://pypi.org/project/navig-games/) находит игры, которые сейчас
 раздают бесплатно в **Epic Games Store** и **Steam** (free-to-keep), и отправляет
 новинки в канал Discord через **вебхук** — красивой embed-карточкой с обложкой,
@@ -36,48 +36,53 @@
 
 ## Запуск и расписание
 
-Запуск устроен в два слоя, чтобы новая игра попадала в канал вскоре после появления:
+Проверка и отправка выполняются **на серверах GitHub** (GitHub Actions, workflow
+[`free-games.yml`](.github/workflows/free-games.yml)). Запустить workflow можно так:
 
-1. **Основной — локальный диспетчер (Планировщик задач Windows).** Задача
-   `FreeGamesDiscord-Dispatch` каждые **30 минут** запускает
-   [`scripts/dispatch.ps1`](scripts/dispatch.ps1): тот вызывает
-   `gh workflow run free-games.yml`, то есть ставит облачный запуск `workflow_dispatch`.
-   Работает, пока пользователь вошёл в Windows (в том числе когда экран заблокирован);
-   после сна/выключения догоняет пропущенный запуск (`StartWhenAvailable`). Если ПК был
-   выключен, когда игра появилась, уведомление уйдёт в течение ~30 минут после включения.
-   Лог: `.local\dispatch.log` (не коммитится).
+1. **Внешний cron — самый простой способ для автоматизации (рекомендуется):** бесплатный
+   сервис [cron-job.org](https://cron-job.org/en/) раз в 30 минут вызывает GitHub API
+   `workflow_dispatch`. Настройка — в разделе «Внешний cron» ниже.
+2. **Вручную:** вкладка **Actions** → **Free games → Discord** → **Run workflow**
+   (или `gh workflow run free-games.yml -R zussuzgc-web/discord-free-games`).
+3. **Встроенный `schedule` GitHub** — `cron: "23 */2 * * *"` (каждые 2 часа в :23 UTC),
+   оставлен только как резерв. Полагаться на него нельзя: GitHub сильно задерживает и
+   теряет плановые запуски (2026-12-22: 2 запуска из 4 попыток; 2026-12-22/23: 3 запуска
+   из 24, с опозданием на 4–13 часов).
 
-   ```powershell
-   # проверить
-   Get-ScheduledTask -TaskName FreeGamesDiscord-Dispatch | Get-ScheduledTaskInfo
-   # пересоздать на другом ПК (нужен gh auth login)
-   powershell -ExecutionPolicy Bypass -File scripts\register-task.ps1
-   # удалить
-   Unregister-ScheduledTask -TaskName FreeGamesDiscord-Dispatch
-   ```
+### Внешний cron (cron-job.org) — самый простой способ
 
-2. **Резервный — облачный `schedule` в GitHub Actions.** В
-   [`.github/workflows/free-games.yml`](.github/workflows/free-games.yml) оставлен
-   `cron: "23 */2 * * *"` — попытка каждые 2 часа в :23 UTC, на случай когда ПК выключен.
+Нужны токен GitHub и задание в cron-job.org.
 
-**Почему не полагаться только на GitHub `schedule`:** GitHub сильно задерживает и теряет
-плановые запуски. Факты: 2026-12-22 при `0 3,9,15,21 * * *` пришло 2 запуска из 4 (с
-опозданием на часы), вечерний слот после выхода новой игры не пришёл вовсе; 2026-12-22/23
-при `17 * * * *` пришло 3 запуска из 24 (интервалы 4–13 часов). Поэтому основной контур —
-локальный диспетчер, а не расписание GitHub.
+1. **Токен GitHub** (fine-grained PAT, доступ только к этому репозиторию):
+   <https://github.com/settings/personal-access-tokens/new>
+   - Repository access → Only select repositories → `zussuzgc-web/discord-free-games`;
+   - Permissions → Repository permissions → **Actions: Read and write**
+     (Metadata: Read-only подтянется само);
+   - Generate token → скопировать `github_pat_…` (показывается один раз; срок действия
+     лучше выбрать подольше, по истечении просто обновить в задании).
+
+2. **Задание в cron-job.org:** регистрация — <https://console.cron-job.org/signup>
+   (бесплатно), затем **Create cronjob**:
+   - URL:
+     `https://api.github.com/repos/zussuzgc-web/discord-free-games/actions/workflows/free-games.yml/dispatches`
+   - Schedule: каждые 30 минут (или свой cron, например `*/30 * * * *`), часовой пояс — Москва;
+   - Advanced → Request method: **POST**;
+   - Headers (добавить по одному):
+     - `Authorization: Bearer github_pat_…`
+     - `Accept: application/vnd.github+json`
+     - `X-GitHub-Api-Version: 2022-11-28`
+   - Request body: `{"ref":"main"}`, тип содержимого — `application/json`;
+   - **Test run**: успех — это HTTP **204 No Content** (пустой ответ), а не ошибка.
+     В истории задания появится ответ, а в репозитории — новый запуск workflow.
+
+Документация GitHub по этому запросу:
+<https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event>.
 
 `state.json` помнит всё отправленное, в канал уходят только новые раздачи, поэтому частые
 проверки не создают дублей. Лимит бесплатных минут приватного репозитория — 2000 в месяц:
-даже в идеале 48 локальных + 12 облачных запусков в сутки (по ~1 минуте) дают максимум
-~1860 минут — укладываемся. GitHub cron работает в UTC.
-
-Ручной запуск: вкладка **Actions** → **Free games → Discord** → **Run workflow**
-(или `gh workflow run free-games.yml -R zussuzgc-web/discord-free-games`).
-
-Если ПК часто выключен и нужны уведомления 24/7 без него — нужен внешний cron
-(например, cron-job.org), дергающий `workflow_dispatch` через GitHub API с токеном,
-либо serverless-платформа со своим cron (Cloudflare Workers и т.п.). Текущая схема
-работает без дополнительных аккаунтов.
+внешний cron каждые 30 минут (48 запусков в сутки, ~1 минута каждый) + резервный `schedule`
+(до 12 запусков в сутки) дают максимум ~1860 минут в месяц — укладываемся. GitHub cron
+работает в UTC.
 
 ## Настройка
 
@@ -111,9 +116,6 @@ python -m unittest discover -s tests -t .     # тесты (без сети и �
 | `free_games.py` | поиск раздач, дедупликация, embed-карточки, отправка в вебхук |
 | `state.json` | что уже отправлено + время последнего запуска (коммитится workflow) |
 | `.github/workflows/free-games.yml` | расписание, установка зависимостей, запуск, коммит `state.json` |
-| `scripts/dispatch.ps1` | локальный триггер `workflow_dispatch` (вызывается Планировщиком задач) |
-| `scripts/register-task.ps1` | создаёт/обновляет задачу `FreeGamesDiscord-Dispatch` (каждые 30 минут) |
-| `.local/dispatch.log` | лог локального триггера (в `.gitignore`) |
 | `requirements.txt` | `navig-games==0.11.2`, `requests`, `tzdata` |
 | `tests/test_free_games.py` | тесты: разбор дат Steam, длительности, embed, состояние, вебхук |
 | `NOTES.md` | база знаний проекта (в т.ч. переиспользуемые заметки про navig-games, Steam/Epic API, вебхук, Actions) |
@@ -131,7 +133,5 @@ python -m unittest discover -s tests -t .     # тесты (без сети и �
   коммитит `state.json` (`last_run`) при каждом запуске, так что активность есть всегда.
 - `workflow_dispatch` и `schedule` идут с `concurrency: free-games`, два запуска
   одновременно не выполняются.
-- Локальный диспетчер использует вход `gh` CLI текущего пользователя (`gh auth status`);
-  токен лежит в диспетчере учётных данных Windows и в репозиторий не попадает. Задача
-  работает, только пока пользователь вошёл в Windows; когда ПК выключен — остаётся
-  облачный резерв `schedule`.
+- Внешний cron (cron-job.org) хранит GitHub-токен у себя; токен ограничен одним
+  репозиторием и правом Actions: Read and write. В репозиторий он не попадает.

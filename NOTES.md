@@ -32,9 +32,6 @@
 | `.github/workflows/free-games.yml` | расписание, установка зависимостей, запуск, коммит `state.json` |
 | `requirements.txt` | `navig-games==0.11.2`, `requests`, `tzdata` |
 | `tests/test_free_games.py` | 23 юнит-теста без сети и Discord (`unittest`) |
-| `scripts/dispatch.ps1` | локальный триггер `workflow_dispatch` через `gh` (вызывается Планировщиком задач) |
-| `scripts/register-task.ps1` | создаёт/обновляет задачу `FreeGamesDiscord-Dispatch` (каждые 30 минут) |
-| `.local/dispatch.log` | лог локального триггера (в `.gitignore`, не коммитится) |
 | `README.md` | описание для человека, ссылки, инструкции |
 | `AGENTS.md` / `CLAUDE.md` / `.github/copilot-instructions.md` | правила для ИИ-агентов |
 | `NOTES.md` | этот файл — общая база знаний |
@@ -45,15 +42,23 @@
 
 ## Расписание и запуск
 
-- **Текущая схема (с 2026-12-23) — два слоя:**
-  1. **Основной: локальный диспетчер** — задача Планировщика задач Windows
-     `FreeGamesDiscord-Dispatch` каждые **30 минут** запускает `scripts/dispatch.ps1`,
-     который делает `gh workflow run free-games.yml` (событие `workflow_dispatch`).
-     Работает, пока пользователь вошёл в Windows; после сна догоняет (`StartWhenAvailable`).
-     Подробности — в разделе «Локальный диспетчер» ниже.
-  2. **Резерв: облачный `schedule`** — в workflow `cron: "23 */2 * * *"` (UTC), т.е.
-     каждые 2 часа в :23, на случай когда ПК выключен. Проверка чаще — не нужна:
-     `state.json` помнит отправленное, дублей нет, а минуты Actions ограничены.
+- **Текущая схема (с 2026-12-23, после удаления локального диспетчера):**
+  1. **Основной способ — внешний cron** (cron-job.org) каждые 30 минут вызывает GitHub API
+     `workflow_dispatch` (см. рецепт ниже). Не зависит от ПК; настраивает пользователь
+     (нужен его аккаунт в cron-job.org и GitHub-токен). Пока не настроен — автоматики нет,
+     остаются ручной запуск и ненадёжный резервный `schedule`.
+  2. **Резерв: облачный `schedule`** — в workflow `cron: "23 */2 * * *"` (UTC), каждые
+     2 часа в :23. Оставлен как есть; полагаться на него нельзя (см. ниже).
+- Бюджет минут приватного репо — 2000/мес: внешний cron раз в 30 мин (48 запусков/сутки,
+  по ~1 минуте: billing округляет каждый запуск вверх) + резерв `schedule` (до 12/сутки)
+  = максимум ~1860 мин/мес. Не увеличивать частоту без пересчёта (или делать репо
+  публичным — у публичных репозиториев минуты стандартных раннеров без лимита).
+- ~~Локальный диспетчер (Планировщик задач Windows)~~ — устарело/удалено 2026-12-23 по
+  просьбе пользователя: задача `FreeGamesDiscord-Dispatch` снята
+  (`Unregister-ScheduledTask -TaskName FreeGamesDiscord-Dispatch`), файлы
+  `scripts/dispatch.ps1`, `scripts/register-task.ps1` и папка `.local/` удалены.
+  Идея была: каждые 30 минут `gh workflow run` с ПК (работало только при включённом ПК
+  и вошедшем пользователе). Пользователь выбрал облачную автоматизацию (п. 1).
 - ~~Cron `"17 * * * *"` (UTC) — каждый час в :17~~ — устарело (2026-12-22/23): пришло
   3 запуска из 24 за сутки (в 23:04, 03:19, 11:28 UTC), опоздания на часы; не помогло.
 - ~~Cron `"0 3,9,15,21 * * *"` (UTC) = 00:00, 06:00, 12:00, 18:00 МСК~~ — устарело (2026-12-22):
@@ -65,42 +70,24 @@
 - Логи запуска: `gh run view <run_id> -R zussuzgc-web/discord-free-games --log`.
 - Страница запусков: <https://github.com/zussuzgc-web/discord-free-games/actions/workflows/free-games.yml>
 
-## Локальный диспетчер (Планировщик задач Windows)
+## Внешний cron (cron-job.org): рецепт для workflow_dispatch
 
-- Задача: `FreeGamesDiscord-Dispatch` (создана 2026-12-23 на этом ПК).
-  Действие: `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "D:\проекты\discord\scripts\dispatch.ps1"`.
-  Триггер: `Once` + `RepetitionInterval PT30M` без `Duration` (повтор бессрочно);
-  `New-ScheduledTaskTrigger` ставит `StopAtDurationEnd=true`, но без Duration это не мешает.
-  Principal: текущий пользователь, `LogonType InteractiveToken`, `RunLevel Limited` →
-  работает, пока пользователь вошёл в Windows (в т.ч. при заблокированном экране).
-  Settings: `StartWhenAvailable` (догнать после сна/выключения), `AllowStartIfOnBatteries`,
-  `DontStopIfGoingOnBatteries`, `MultipleInstances IgnoreNew`, лимит 5 минут.
-- `scripts/dispatch.ps1` (ASCII-only, см. «Грабли»): ищет `gh` в PATH, иначе
-  `C:\Program Files\GitHub CLI\gh.exe`; `gh workflow run free-games.yml -R repo`;
-  пишет строку `ГГГГ-ММ-ДД ЧЧ:ММ:СС OK <url>` или `ERROR ...` в `.local\dispatch.log`
-  (папка `.local/` в `.gitignore`), обрезает лог до 200 строк при >400.
-- `scripts/register-task.ps1` — идемпотентно создаёт/обновляет задачу (`-Force`).
-  Запушен в репозиторий, чтобы поднять диспетчер на другом ПК (нужен `gh auth login`).
-- Команды:
-
-  ```powershell
-  powershell -ExecutionPolicy Bypass -File scripts\register-task.ps1
-  Start-ScheduledTask -TaskName FreeGamesDiscord-Dispatch
-  Get-ScheduledTask -TaskName FreeGamesDiscord-Dispatch | Get-ScheduledTaskInfo
-  Get-Content .local\dispatch.log -Tail 10
-  Unregister-ScheduledTask -TaskName FreeGamesDiscord-Dispatch
-  ```
-
-- Проверено 2026-12-23 19:57:21 МСК: задача сработала, `dispatch.log` получил `OK`,
-  запуск `workflow_dispatch` создан и завершился `success`; `NextRunTime` = +30 минут.
-- Каждый запуск = отдельный workflow-run (~30–40 с, но billing округляет до 1 минуты).
-  Бюджет: приватный репо = 2000 мин/мес; 48 локальных + 12 облачных запусков в сутки
-  = максимум ~1860 мин/мес даже если GitHub начнёт запускать всё вовремя. Не увеличивать
-  частоту без пересчёта (или делать репо публичным — у публичных минуты без лимита).
-- Ограничение: ПК выключен / пользователь вышел из Windows → задача не работает;
-  тогда надежда только на облачный резерв. Гарантированное 24/7 без ПК — только внешний
-  cron (cron-job.org и т.п.) с вызовом `workflow_dispatch` по токену либо serverless
-  с собственным cron (Cloudflare Workers и др.); аккаунты не заводили.
+- Сервис: <https://cron-job.org/en/>, регистрация — <https://console.cron-job.org/signup>
+  (бесплатно; умеет кастомные метод/заголовки/тело, тестовый запуск, уведомления о сбоях).
+- Токен: fine-grained PAT <https://github.com/settings/personal-access-tokens/new> →
+  Only select repositories: `zussuzgc-web/discord-free-games`; Repository permissions →
+  **Actions: Read and write** (Metadata: Read-only подтягивается само). Токен показывается
+  один раз, срок действия ограничен — по истечении обновить в cron-job.org.
+- Запрос: `POST https://api.github.com/repos/zussuzgc-web/discord-free-games/actions/workflows/free-games.yml/dispatches`
+  - headers: `Authorization: Bearer github_pat_…`, `Accept: application/vnd.github+json`,
+    `X-GitHub-Api-Version: 2022-11-28`, `Content-Type: application/json`;
+  - body: `{"ref":"main"}`;
+  - успех = HTTP **204 No Content** (пустое тело), не 200.
+  Документация: <https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event>.
+- Расписание в cron-job.org: каждые 30 минут (`*/30 * * * *`), часовой пояс Москва.
+- Альтернативы: любой внешний cron (EasyCron и т.п.), serverless со своим cron
+  (Cloudflare Workers), VPS с системным cron — логика та же: вызвать `workflow_dispatch`;
+  секрет вебхука остаётся в GitHub Secrets.
 
 ## Секреты и доступы
 
@@ -300,6 +287,14 @@ gh secret set DISCORD_WEBHOOK_URL -R zussuzgc-web/discord-free-games
 - 2026-12-23 — `New-ScheduledTaskTrigger -Once ... -RepetitionInterval PT30M` без
   `-RepetitionDuration` даёт бессрочное повторение (в XML нет `<Duration>`); проверять
   надо `NextRunTime`, а не флаг `StopAtDurationEnd`.
+- 2026-12-23 — пользователь уточнил, что всё должно работать в облаке (на серверах GitHub),
+  без зависимости от его ПК. Локальный диспетчер (задача Планировщика + `scripts/*.ps1` +
+  `.local/`) удалён. Выбран самый простой облачный способ: внешний cron **cron-job.org**
+  → GitHub API `workflow_dispatch` (нужен fine-grained PAT с Actions: Read and write на
+  этот репозиторий). Пока пользователь не завёл аккаунт/токен, автоматика = ручной запуск
+  и ненадёжный резервный `schedule`.
+- 2026-12-23 — GitHub API `workflow_dispatch` отвечает **204 No Content** при успехе
+  (это сбивает с толку в тестах cron-job.org — пустой ответ = успех, не ошибка).
 
 ## Журнал дополнений
 
@@ -315,3 +310,7 @@ gh secret set DISCORD_WEBHOOK_URL -R zussuzgc-web/discord-free-games
   переведён в резерв `23 */2 * * *`; вручную отправлен `Fortune Seller`; скрипты
   `scripts/dispatch.ps1`, `scripts/register-task.ps1`; задача зарегистрирована и
   проверена (OpenCode / DeepSeek V4.1 Flash).
+- 2026-12-23 — по просьбе пользователя локальный диспетчер удалён (задача снята, скрипты
+  и `.local/` удалены), в README/NOTES добавлена пошаговая инструкция «Внешний cron
+  (cron-job.org) → workflow_dispatch» как самый простой облачный способ автоматизации
+  (OpenCode / DeepSeek V4.1 Flash).
